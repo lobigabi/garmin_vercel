@@ -31,27 +31,66 @@ function setCellRows(id,rows,emptyCols,emptyText='Nincs megjeleníthető adat.')
 function getDaily(ds){const arr=ds.daily_summaries?.data;return Array.isArray(arr)?arr:[];}
 function withinDays(date,days){const d=new Date(`${String(date).slice(0,10)}T23:59:59`);const cutoff=new Date();cutoff.setDate(cutoff.getDate()-days);return !Number.isNaN(+d)&&d>=cutoff;}
 function renderHealth(ds){
-  const daily=getDaily(ds).filter(x=>withinDays(x.calendarDate,21)).sort((a,b)=>a.calendarDate.localeCompare(b.calendarDate));
-  const dates=daily.map(x=>fmtDate(x.calendarDate));
-  chart('bbChart','Body Battery',dates,[
-    {label:'Minimum',data:daily.map(x=>x.bodyBattery?.minValue??null)},
-    {label:'Maximum',data:daily.map(x=>x.bodyBattery?.maxValue??null)}
+  const daily=getDaily(ds).filter(x=>withinDays(x.calendarDate||x.date,21)).sort((a,b)=>(a.calendarDate||a.date).localeCompare(b.calendarDate||b.date));
+  const dateOf=x=>String(x.date||x.calendarDate||'').slice(0,10);
+
+  // Body Battery: show only the daily minimum and maximum. Some Garmin
+  // responses provide these directly; otherwise derive them from the values array.
+  const bbRows=(Array.isArray(ds.body_battery)?ds.body_battery:[])
+    .map(x=>{
+      const values=Array.isArray(x.bodyBatteryValuesArray)
+        ? x.bodyBatteryValuesArray.map(v=>Array.isArray(v)?Number(v[1]):Number(v?.value)).filter(Number.isFinite)
+        : [];
+      const min=x.minValue??x.minimum??(values.length?Math.min(...values):null);
+      const max=x.maxValue??x.maximum??(values.length?Math.max(...values):null);
+      return {date:dateOf(x),min,max};
+    })
+    .filter(x=>x.date&&withinDays(x.date,21))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+  const bbFallback=daily.map(x=>({date:dateOf(x),min:x.bodyBattery?.minValue??null,max:x.bodyBattery?.maxValue??null})).filter(x=>x.date);
+  const bb=bbRows.length?bbRows:bbFallback;
+  chart('bbChart','Body Battery',bb.map(x=>fmtDate(x.date)),[
+    {label:'Minimum',data:bb.map(x=>x.min)},
+    {label:'Maximum',data:bb.map(x=>x.max)}
   ]);
+
   const sleeps=Array.isArray(ds.sleep_summaries)?ds.sleep_summaries:[];
-  const sleepRecent=sleeps.filter(x=>withinDays(x.calendarDate,21)).sort((a,b)=>(a.calendarDate||'').localeCompare(b.calendarDate||''));
-  chart('sleepChart','Alvás pontszám',sleepRecent.map(x=>fmtDate(x.calendarDate)),[{label:'Alvás pontszám',data:sleepRecent.map(x=>x.sleepScores?.overall?.value??null)}]);
-  const spo=(ds.daily_spo2||[]).map(x=>x.data||x).filter(x=>x.calendarDate&&withinDays(x.calendarDate,21)).sort((a,b)=>a.calendarDate.localeCompare(b.calendarDate));
-  chart('spo2Chart','SpO₂',spo.map(x=>fmtDate(x.calendarDate)),[
-    {label:'Átlag SpO₂',data:spo.map(x=>x.averageSpO2??null)},
-    {label:'Legalacsonyabb',data:spo.map(x=>x.lowestSpO2??null)}
+  const sleepRecent=sleeps.filter(x=>withinDays(x.calendarDate||x.date,21)).sort((a,b)=>(a.calendarDate||a.date||'').localeCompare(b.calendarDate||b.date||''));
+  chart('sleepChart','Alvás pontszám',sleepRecent.map(x=>fmtDate(x.calendarDate||x.date)),[{label:'Alvás pontszám',data:sleepRecent.map(x=>x.sleepScores?.overall?.value??null)}]);
+
+  const spo=(Array.isArray(ds.daily_spo2)?ds.daily_spo2:[])
+    .map(x=>({date:dateOf(x),data:x.data||x}))
+    .filter(x=>x.date&&withinDays(x.date,21))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+  chart('spo2Chart','SpO₂',spo.map(x=>fmtDate(x.date)),[
+    {label:'Átlag SpO₂',data:spo.map(x=>x.data.averageSpO2??x.data.averageSpO2Value??null)},
+    {label:'Legalacsonyabb',data:spo.map(x=>x.data.lowestSpO2??x.data.lowestSpO2Value??null)}
   ]);
-  chart('hrChart','Nyugalmi pulzus',dates,[{label:'Nyugalmi pulzus',data:daily.map(x=>x.heartRate?.restingValue??null)}]);
-  const vo2=(ds.vo2_max||[]).map(x=>x.generic).filter(x=>x?.calendarDate&&withinDays(x.calendarDate,365)).sort((a,b)=>a.calendarDate.localeCompare(b.calendarDate));
-  chart('vo2Chart','VO₂ max',vo2.map(x=>fmtDate(x.calendarDate)),[{label:'VO₂ max',data:vo2.map(x=>x.vo2MaxPreciseValue??x.vo2MaxValue)}],'line',{y:{ticks:{stepSize:0.1,callback:v=>Number(v).toLocaleString('hu-HU',{minimumFractionDigits:1,maximumFractionDigits:1})}}});
-  const weights=(ds.weight?.dailyWeightSummaries||[]).map(x=>({date:x.summaryDate,weight:x.latestWeight?.weight??x.latestWeight?.weightInGrams})).filter(x=>x.weight!=null&&withinDays(x.date,365)).sort((a,b)=>a.date.localeCompare(b.date));
-  chart('weightChart','Testsúly',weights.map(x=>fmtDate(x.date)),[{label:'Testsúly (kg)',data:weights.map(x=>num(x.weight)/1000)}]);
+
+  const hr=(Array.isArray(ds.daily_heart_rate)?ds.daily_heart_rate:[])
+    .map(x=>({date:dateOf(x),data:x.data||x}))
+    .filter(x=>x.date&&withinDays(x.date,21))
+    .sort((a,b)=>a.date.localeCompare(b.date));
+  const hrFallback=daily.map(x=>({date:dateOf(x),data:{restingHeartRate:x.heartRate?.restingValue}})).filter(x=>x.date);
+  const hrRows=hr.length?hr:hrFallback;
+  chart('hrChart','Nyugalmi pulzus',hrRows.map(x=>fmtDate(x.date)),[
+    {label:'Nyugalmi pulzus',data:hrRows.map(x=>x.data.restingHeartRate??x.data.restingValue??null)}
+  ]);
+
+  const vo2=(Array.isArray(ds.vo2_max)?ds.vo2_max:[]).map(x=>x.generic||x).filter(x=>(x.calendarDate||x.date)&&withinDays(x.calendarDate||x.date,365)).sort((a,b)=>(a.calendarDate||a.date).localeCompare(b.calendarDate||b.date));
+  chart('vo2Chart','VO₂ max',vo2.map(x=>fmtDate(x.calendarDate||x.date)),[
+    {label:'VO₂ max',data:vo2.map(x=>x.vo2MaxPreciseValue??x.vo2MaxValue??x.vo2Max??null)}
+  ],'line',{y:{ticks:{stepSize:0.1,precision:1,callback:v=>Number(v).toLocaleString('hu-HU',{minimumFractionDigits:1,maximumFractionDigits:1})}}});
+
+  const weights=(ds.weight?.dailyWeightSummaries||[]).map(x=>({date:x.summaryDate||x.calendarDate||x.date,weight:x.latestWeight?.weight??x.latestWeight?.weightInGrams??x.weight})).filter(x=>x.weight!=null&&x.date&&withinDays(x.date,365)).sort((a,b)=>a.date.localeCompare(b.date));
+  chart('weightChart','Testsúly',weights.map(x=>fmtDate(x.date)),[
+    {label:'Testsúly (kg)',data:weights.map(x=>num(x.weight)/1000)}
+  ]);
+
   const hrv=Array.isArray(ds.hrv_summaries)?ds.hrv_summaries.filter(x=>withinDays(x.calendarDate||x.date,21)):[];
-  chart('hrvChart','HRV',hrv.map(x=>fmtDate(x.calendarDate||x.date)),[{label:'HRV',data:hrv.map(x=>x.lastNightAvg??x.weeklyAvg??x.avg??null)}]);
+  chart('hrvChart','HRV',hrv.map(x=>fmtDate(x.calendarDate||x.date)),[
+    {label:'HRV',data:hrv.map(x=>x.lastNightAvg??x.weeklyAvg??x.avg??null)}
+  ]);
 }
 function activityDate(a){return (a.startTimeLocal||a.startTimeGMT||'').slice(0,10);}
 function gearName(a){
