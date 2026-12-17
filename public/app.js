@@ -46,12 +46,19 @@ function renderHealth(ds){
     {label:'Legalacsonyabb',data:spo.map(x=>x.lowestSpO2??null)}
   ]);
   chart('hrChart','Nyugalmi pulzus',dates,[{label:'Nyugalmi pulzus',data:daily.map(x=>x.heartRate?.restingValue??null)}]);
-  const vo2=(ds.vo2_max||[]).map(x=>x.generic).filter(x=>x?.calendarDate&&withinDays(x.calendarDate,365)).sort((a,b)=>a.calendarDate.localeCompare(b.calendarDate));
+  const vo2=(Array.isArray(ds.vo2_max)?ds.vo2_max:[]).map(x=>x?.generic||x)
+    .filter(x=>(x?.calendarDate||x?.date)&&withinDays(x.calendarDate||x.date,365))
+    .sort((a,b)=>String(a.calendarDate||a.date).localeCompare(String(b.calendarDate||b.date)));
   const vo2Values=vo2.map(x=>num(x.vo2MaxPreciseValue??x.vo2MaxValue,null)).filter(Number.isFinite);
-  const vo2Min=vo2Values.length?Math.floor(Math.min(...vo2Values)*10)/10:undefined;
-  const vo2Max=vo2Values.length?Math.ceil(Math.max(...vo2Values)*10)/10:undefined;
-  chart('vo2Chart','VO₂ max',vo2.map(x=>fmtDate(x.calendarDate)),[{label:'VO₂ max',data:vo2.map(x=>x.vo2MaxPreciseValue??x.vo2MaxValue)}],'line',{y:{min:vo2Min,max:vo2Max,ticks:{stepSize:0.1,precision:1,callback:v=>Number(v).toLocaleString('hu-HU',{minimumFractionDigits:1,maximumFractionDigits:1})}}});
-  const weights=(ds.weight?.dailyWeightSummaries||[]).map(x=>({date:x.summaryDate,weight:x.latestWeight?.weight??x.latestWeight?.weightInGrams})).filter(x=>x.weight!=null&&withinDays(x.date,365)).sort((a,b)=>a.date.localeCompare(b.date));
+  let vo2Min=vo2Values.length?Math.floor(Math.min(...vo2Values)*10)/10:undefined;
+  let vo2Max=vo2Values.length?Math.ceil(Math.max(...vo2Values)*10)/10:undefined;
+  if(vo2Values.length&&vo2Min===vo2Max){vo2Min-=0.1;vo2Max+=0.1;}
+  chart('vo2Chart','VO₂ max',vo2.map(x=>fmtDate(x.calendarDate||x.date)),[{label:'VO₂ max',data:vo2.map(x=>x.vo2MaxPreciseValue??x.vo2MaxValue??null)}],'line',{y:{min:vo2Min,max:vo2Max,ticks:{stepSize:0.1,precision:1,autoSkip:false,callback:v=>Number(v).toLocaleString('hu-HU',{minimumFractionDigits:1,maximumFractionDigits:1})}}});
+  const weightSummaries=Array.isArray(ds.weight?.dailyWeightSummaries)?ds.weight.dailyWeightSummaries:[];
+  const weights=weightSummaries.map(x=>({
+    date:x.summaryDate||x.latestWeight?.calendarDate||x.latestWeight?.date,
+    weight:x.latestWeight?.weight??x.latestWeight?.weightInGrams??x.maxWeight??x.minWeight
+  })).filter(x=>x.weight!=null&&x.date&&withinDays(x.date,365)).sort((a,b)=>String(a.date).localeCompare(String(b.date)));
   chart('weightChart','Testsúly',weights.map(x=>fmtDate(x.date)),[{label:'Testsúly (kg)',data:weights.map(x=>num(x.weight)/1000)}]);
   const hrv=Array.isArray(ds.hrv_summaries)?ds.hrv_summaries.filter(x=>withinDays(x.calendarDate||x.date,21)):[];
   chart('hrvChart','HRV',hrv.map(x=>fmtDate(x.calendarDate||x.date)),[{label:'HRV',data:hrv.map(x=>x.lastNightAvg??x.weeklyAvg??x.avg??null)}]);
